@@ -17,6 +17,7 @@ Guidance for coding agents working in this repository.
 
 - Reproduce the root → docs/rooting.md + payload/README.md
 - Understand or audit the running setup → docs/post-root.md
+- Plan, verify, or recover from a firmware update → docs/firmware-updates.md
 - Unroot or assess brick risk → docs/safety.md
 
 ## Non-negotiables

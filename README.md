@@ -28,6 +28,7 @@ through Homebrew Channel's own `registerActivity` instead.
 |---|---|
 | [Rooting](docs/rooting.md) | The exploit chain stage by stage, its mechanics, and cleanup |
 | [Post-root setup](docs/post-root.md) | webosbrew + Glasshouse: every change vs. stock and its revert path |
+| [Firmware updates](docs/firmware-updates.md) | What updating does to the root stack; the newest firmware; a general update guide |
 | [Safety](docs/safety.md) | Brick risks, hard rules, failure modes, how to unroot |
 | [Payload](payload/README.md) | The exact files from the working run, sanitized |
 
