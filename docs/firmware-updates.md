@@ -1,5 +1,9 @@
 # Firmware updates
 
+> Written from the C6 (`O26_DVB_EU`, `43.21.98`) run. Build-specific
+> behaviour that differs on other boards — including update-survival
+> caveats — is tracked in [boards.md](boards.md).
+
 What is known about updating a rooted webOS 11.2.0 TV — what the newest
 firmware changes, what an update does to the root stack, and a general
 procedure for updating without losing more than necessary. Recorded
