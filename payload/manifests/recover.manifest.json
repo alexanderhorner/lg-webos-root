@@ -1,0 +1,5 @@
+{
+  "id": "com.example.recover.manifest",
+  "version": "0.1.0",
+  "serviceFiles": ["recover.service"]
+}

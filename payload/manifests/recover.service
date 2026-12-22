@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=com.example.recover
+Exec=/bin/sh /media/internal/downloads/recover.sh
+Type=dynamic

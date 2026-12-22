@@ -33,6 +33,36 @@ Both were audited against this setup (2026-11-15):
   reversible disables (runtime masks, bind mounts) over deleting system
   files.
 - Do not reinstall LG Developer Mode while rooted.
+- Keep the Dev Mode app, and the shell it gives you, until root SSH has been
+  proven across a cold boot. It is a second way in; removing it early leaves
+  the TV with no shell at all if the boot chain breaks.
+- Install the `devmode_enabled` guard hook
+  (`/var/lib/webosbrew/init.d/10-devmode-flag`) **before** removing the Dev
+  Mode app, not after.
+
+## Losing `/media/developer` registration
+
+Observed on `43.21.94` / `11.2.0-3712` (2026-12-22), and the most likely way
+to lose root without a firmware update:
+
+1. `/var/luna/preferences/devmode_enabled` is deleted during boot by the Dev
+   Mode app's own session logic. SAM only checks that the path exists.
+2. With the path gone, SAM unregisters every app under `/media/developer`,
+   Homebrew Channel included. The files stay on disk; the app drops out of
+   the launcher and out of `listApps`.
+3. HBC's Activity Manager entry is what runs `jumpstart.sh` →
+   `/var/lib/webosbrew/startup.sh` at boot. No registration, no autostart,
+   no dropbear — and the `init.d` hook that recreates the flag lives inside
+   `startup.sh`, so it cannot save itself.
+4. Removing the Dev Mode app at that point makes it stick: nothing on the TV
+   recreates the flag any more.
+
+Symptoms: ports `22`, `23` and `9922` all refuse connections while the TV
+itself works and SSAP on `3001` still answers. Seen on `o22`/`43.21.94`;
+which builds share it is in [boards.md](boards.md). Recover per
+[rooting.md](rooting.md#if-a-boot-comes-up-without-root) — SSAP to relaunch
+the page, `?stage=recover` to recreate the flag and restart SAM, and
+`?stage=install` if HBC needs re-registering with `appinstalld`.
 
 ## Realistic failure modes
 

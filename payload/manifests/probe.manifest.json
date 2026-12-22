@@ -1,0 +1,5 @@
+{
+  "id": "com.example.probe.manifest",
+  "version": "0.1.0",
+  "serviceFiles": ["probe.service"]
+}
