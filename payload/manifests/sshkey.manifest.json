@@ -1,0 +1,5 @@
+{
+  "id": "com.example.sshkey.manifest",
+  "version": "0.1.0",
+  "serviceFiles": ["sshkey.service"]
+}

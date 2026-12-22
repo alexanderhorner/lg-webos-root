@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=com.example.sshkey
+Exec=/bin/sh /media/internal/downloads/rootssh.sh
+Type=dynamic

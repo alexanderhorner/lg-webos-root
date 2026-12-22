@@ -1,73 +1,221 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>webOS LS2 manifest root</title>
-<style>body{background:#000;color:#fff;font:24px/1.5 system-ui;margin:2rem}pre{white-space:pre-wrap;color:#7ff}</style>
-<h1>webOS LS2 manifest root</h1><pre id="out">starting...</pre>
+<style>
+  body{background:#000;color:#fff;font:22px/1.45 system-ui;margin:2rem}
+  pre{white-space:pre-wrap;color:#7ff}
+  h1{font-size:1.3rem;margin:0 0 .3rem}
+  #tag{color:#fd7;margin:0 0 1rem}
+</style>
+<h1>webOS LS2 manifest root</h1>
+<p id="tag">stage: …</p>
+<pre id="out">starting...</pre>
 <script>
-const out=document.getElementById('out');
-const log=(x)=>{out.textContent=x;fetch('/log?m='+encodeURIComponent(typeof x==='string'?x:JSON.stringify(x))).catch(()=>{});};
-const base=location.href.slice(0,location.href.lastIndexOf('/')+1);
-const bridge=()=>new (window.webOSServiceBridge||window.PalmServiceBridge)();
-function call(uri,payload){
-  return new Promise((resolve,reject)=>{
-    const b=bridge();let done=false;
-    b.onservicecallback=m=>{ if(done)return;done=true;
-      try{const j=JSON.parse(m);log(uri+' => '+JSON.stringify(j));resolve(j)}catch(e){log(uri+' raw => '+m);resolve({raw:m})}};
-    setTimeout(()=>{if(!done){done=true;reject(new Error(uri+' timeout'))}},12000);
-    b.call(uri,JSON.stringify(payload||{}));
+/* One page, one stage per run: ?stage=probe|install|sshkey|persist|devmode|recover|reboot
+ *
+ * Stages that run scripts on the TV download the payload and re-register the
+ * manifests dir first; persist, devmode and reboot only make their call. See
+ * payload/README.md for the mechanics and docs/rooting.md for the run order.
+ */
+
+const out = document.getElementById('out');
+const tag = document.getElementById('tag');
+out.textContent = '';
+
+const log = (x) => {
+  const s = typeof x === 'string' ? x : JSON.stringify(x);
+  out.textContent += s + '\n';
+  // fire-and-forget progress ping; a plain static server just 404s these
+  fetch('/log?m=' + encodeURIComponent(s)).catch(() => {});
+};
+
+const STAGES = {
+  probe: {
+    label: 'probe — prove uid=0 with no side effects',
+    installs: true,
+    trigger: 'luna://com.example.probe/test',
+    payload: {}
+  },
+  install: {
+    label: 'install — Homebrew Channel via SlopBro autoroot',
+    installs: true,
+    trigger: 'luna://com.example.install/test',
+    payload: {}
+  },
+  sshkey: {
+    label: 'sshkey — install root key, enable sshd at boot',
+    installs: true,
+    trigger: 'luna://com.example.sshkey/test',
+    payload: {}
+  },
+  recover: {
+    label: 'recover — restore devmode_enabled + flags, rescan /media/developer',
+    installs: true,
+    trigger: 'luna://com.example.recover/test',
+    payload: {}
+  },
+  persist: {
+    label: 'persist — register HBC Activity Manager autostart',
+    trigger: 'luna://org.webosbrew.hbchannel.service/registerActivity',
+    payload: {}
+  },
+  devmode: {
+    label: 'devmode — uninstall the LG Dev Mode app',
+    trigger: 'luna://com.webos.appInstallService/remove',
+    payload: { id: 'com.palmdts.devmode', subscribe: false }
+  },
+  reboot: {
+    label: 'reboot — prove persistence across a cold boot',
+    trigger: 'luna://com.webos.service.sleep/shutdown/machineReboot',
+    payload: { reason: 'remoteKey' }
+  }
+};
+
+const stageName = (new URLSearchParams(location.search).get('stage') || 'probe').toLowerCase();
+const stage = STAGES[stageName];
+tag.textContent = 'stage: ' + (stage ? stage.label : 'UNKNOWN "' + stageName + '"');
+
+/* Everything lands flat in one directory, and the bus parses every file in it
+ * as a manifest - so the addManifestsDir reply always carries "Not all
+ * manifests were loaded". That is expected. What is not expected is "Skipping
+ * already loaded manifest", which means a previous scan cached the manifest;
+ * hence removeManifestsDir before every addManifestsDir. */
+const DOWNLOAD_DIR = '/media/internal/downloads';
+
+const PAYLOAD = [
+  ['manifests/probe.manifest.json', 'probe.manifest.json'],
+  ['manifests/probe.service', 'probe.service'],
+  ['manifests/install.manifest.json', 'install.manifest.json'],
+  ['manifests/install.service', 'install.service'],
+  ['manifests/sshkey.manifest.json', 'sshkey.manifest.json'],
+  ['manifests/sshkey.service', 'sshkey.service'],
+  ['manifests/recover.manifest.json', 'recover.manifest.json'],
+  ['manifests/recover.service', 'recover.service'],
+  ['scripts/probe.sh', 'probe.sh'],
+  ['scripts/install-hbchannel.sh', 'install-hbchannel.sh'],
+  ['scripts/rootssh.sh', 'rootssh.sh'],
+  ['scripts/recover.sh', 'recover.sh'],
+  ['root/autoroot.sh', 'autoroot.sh'],
+  ['root/hbchannel.ipk', 'hbchannel.ipk']
+];
+
+const base = location.href.slice(0, location.href.lastIndexOf('/') + 1);
+const bridge = () => new (window.webOSServiceBridge || window.PalmServiceBridge)();
+
+function call(uri, payload, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const b = bridge();
+    let done = false;
+    b.onservicecallback = (m) => {
+      if (done) return;
+      done = true;
+      try { resolve(JSON.parse(m)); }
+      catch (e) { resolve({ raw: m }); }
+    };
+    setTimeout(() => {
+      if (!done) { done = true; reject(new Error(uri + ' timeout')); }
+    }, timeoutMs || 12000);
+    b.call(uri, JSON.stringify(payload || {}));
   });
 }
-function download(file,dir){
-  return new Promise((resolve,reject)=>{
-    const b=bridge();
-    let settled=false;
-    b.onservicecallback=message=>{
-      if(settled)return;
+
+function download(srcPath, filename) {
+  return new Promise((resolve, reject) => {
+    const b = bridge();
+    let settled = false;
+    b.onservicecallback = (message) => {
+      if (settled) return;
       let response;
-      try{response=JSON.parse(message)}
-      catch(error){settled=true;return reject(new Error('download response parse error: '+message))}
-      if(response.returnValue===false){
-        settled=true;
-        return reject(new Error('download failed: '+JSON.stringify(response)));
+      try { response = JSON.parse(message); }
+      catch (error) { settled = true; return reject(new Error('unparseable download reply: ' + message)); }
+      if (response.returnValue === false) {
+        settled = true;
+        return reject(new Error('download failed: ' + JSON.stringify(response)));
       }
-      if(response.completed===true){
-        settled=true;
-        log('downloaded '+file);
-        return resolve(response);
-      }
-      if(response.aborted===true||response.interrupted===true){
-        settled=true;
-        return reject(new Error('download incomplete: '+JSON.stringify(response)));
-      }
-      if(typeof response.amountReceived==='number'&&typeof response.amountTotal==='number'){
-        log('downloading '+file+' '+Math.round(response.amountReceived*100/response.amountTotal)+'%');
+      if (response.completed === true) { settled = true; return resolve(response); }
+      if (response.aborted === true || response.interrupted === true) {
+        settled = true;
+        return reject(new Error('download incomplete: ' + JSON.stringify(response)));
       }
     };
-    setTimeout(()=>{if(!settled){settled=true;reject(new Error('download timeout: '+file))}},30000);
-    b.call('luna://com.webos.service.downloadmanager/download',JSON.stringify({
-      target:base+dir+'/'+file,
-      targetDir:'/media/internal/downloads',
-      targetFilename:file,
-      subscribe:true
+    setTimeout(() => {
+      if (!settled) { settled = true; reject(new Error('download timeout: ' + filename)); }
+    }, 60000);
+    b.call('luna://com.webos.service.downloadmanager/download', JSON.stringify({
+      target: base + srcPath,
+      targetDir: DOWNLOAD_DIR,
+      targetFilename: filename,
+      subscribe: true
     }));
   });
 }
-async function run(){
-  log('checking downloadmanager');
-  await download('install.manifest.json','manifests');
-  await download('install.service','manifests');
-  await download('install-hbchannel.sh','scripts');
-  await download('autoroot.sh','root');
-  await download('hbchannel.ipk','root');
-  const add=await call('luna://com.webos.service.bus/addManifestsDir',{
-    prefix:'/media/internal/downloads',dirpath:'.'});
-  log('addManifestsDir => '+JSON.stringify(add));
-  // Trigger values, used one per run in this order (see payload/README.md):
-  // 1. install:  luna://com.example.install/test                       {}
-  // 2. devmode:  luna://com.webos.appInstallService/dev/remove         {'id':'com.palmdts.devmode','subscribe':true}
-  // 3. persist:  luna://org.webosbrew.hbchannel.service/registerActivity {}
-  const trigger=await call('luna://com.example.install/test',{});
-  log('trigger => '+JSON.stringify(trigger));
+
+async function stageFiles() {
+  for (const [srcPath, filename] of PAYLOAD) {
+    log('downloading ' + filename);
+    await download(srcPath, filename);
+  }
+  if (stageName === 'sshkey') {
+    // Optional: if it is missing, fail loudly on the TV rather than aborting
+    // the whole stage in the browser.
+    try {
+      log('downloading authorized_keys');
+      await download('keys/authorized_keys', 'authorized_keys');
+    } catch (e) {
+      log('no key: ' + e.message);
+      log('put your pubkey in payload/keys/authorized_keys');
+    }
+  }
+  log('all files in ' + DOWNLOAD_DIR);
 }
-run().catch(e=>log('ERROR '+e));
+
+async function register() {
+  const rm = await call('luna://com.webos.service.bus/removeManifestsDir', {
+    prefix: DOWNLOAD_DIR,
+    dirpath: '.'
+  }).catch((e) => ({ error: e.message }));
+  log('removeManifestsDir => ' + JSON.stringify(rm));
+
+  const add = await call('luna://com.webos.service.bus/addManifestsDir', {
+    prefix: DOWNLOAD_DIR,
+    dirpath: '.'
+  });
+  const text = (add && add.errorText) || '';
+  if (add && add.returnValue === true) log('addManifestsDir => ok');
+  else if (text === 'Not all manifests were loaded') log('addManifestsDir => ok ("Not all manifests were loaded" is expected)');
+  else log('addManifestsDir => unexpected: ' + JSON.stringify(add));
+}
+
+async function run() {
+  if (!stage) {
+    log('ERROR unknown stage "?stage=' + stageName + '"');
+    log('use: ' + Object.keys(STAGES).join(', '));
+    return;
+  }
+  log('stage ' + stage.label);
+  log('');
+
+  if (stage.installs) {
+    await stageFiles();
+    await register();
+    log('');
+  }
+
+  // The call matters, not the reply: "com.example.x is not running" or a
+  // timeout still means the Exec may have run, while "Service does not exist"
+  // means registration failed outright.
+  try {
+    const result = await call(stage.trigger, stage.payload, 15000);
+    log('trigger ' + stage.trigger);
+    log('  => ' + JSON.stringify(result));
+  } catch (e) {
+    log('trigger ' + stage.trigger);
+    log('  => ' + e.message);
+  }
+  log('');
+  log('Judge by the TV-side result file, never by this output:');
+  log('  /media/internal/downloads/{probe,sshkey,recover}-result, install-result.log');
+}
+
+run().catch((e) => log('ERROR ' + e));
 </script>

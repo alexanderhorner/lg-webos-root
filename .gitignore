@@ -1,1 +1,8 @@
 .DS_Store
+
+# Fetched upstream companions (see payload/README.md), not vendored
+payload/root/autoroot.sh
+payload/root/*.ipk
+
+# Your own root public key
+payload/keys/authorized_keys
